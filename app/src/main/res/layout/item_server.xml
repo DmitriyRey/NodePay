@@ -163,7 +163,7 @@
                     android:id="@+id/tvNextDate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Оплата: 18.01.2027"
+                    android:text="Оплата: 21.12.2026"
                     android:textColor="#424242"
                     android:textSize="13sp" />
 
@@ -172,11 +172,46 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Осталось 31 дн."
+                    android:text="Осталось 30 дн."
                     android:textColor="#2E7D32"
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="6dp"
+            android:background="#EEEEEE" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvEditServer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:padding="6dp"
+                android:text="Изменить"
+                android:textColor="#0D47A1"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDeleteServer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="6dp"
+                android:text="Удалить"
+                android:textColor="#C62828"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
     </LinearLayout>
