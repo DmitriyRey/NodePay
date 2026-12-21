@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-// работа с локальным хранилищем (юзеры, папки, серверы)
+// работа с локальным хранилищем (юзеры, папки, серверы, курсы)
 class PrefsHelper(context: Context) {
 
     private val prefs = context.getSharedPreferences("nodepay_prefs", Context.MODE_PRIVATE)
@@ -183,6 +183,24 @@ class PrefsHelper(context: Context) {
             }
         }
         saveServersList(newList)
+    }
+
+    // сохраняем последний загруженный курс валют
+    fun saveRates(usd: Double, eur: Double) {
+        val editor = prefs.edit()
+        editor.putString("usd_rate", usd.toString())
+        editor.putString("eur_rate", eur.toString())
+        editor.apply()
+    }
+
+    fun getUsdRate(): Double {
+        val s = prefs.getString("usd_rate", "0") ?: "0"
+        return s.toDoubleOrNull() ?: 0.0
+    }
+
+    fun getEurRate(): Double {
+        val s = prefs.getString("eur_rate", "0") ?: "0"
+        return s.toDoubleOrNull() ?: 0.0
     }
 
     private fun saveServersList(servers: List<ServerItem>) {
