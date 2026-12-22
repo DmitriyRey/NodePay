@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -14,171 +15,149 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 class ServerAdapter(
-    private val onEditClick: (ServerItem) -> Unit,
-    private val onDeleteClick: (ServerItem) -> Unit
+    private var items: List<ServerItem>,
+    private var usdRate: Double,
+    private var eurRate: Double,
+    private val onPayMonth: (ServerItem) -> Unit,
+    private val onEdit: (ServerItem) -> Unit,
+    private val onDelete: (ServerItem) -> Unit
 ) : RecyclerView.Adapter<ServerAdapter.ServerViewHolder>() {
 
-    private var servers: List<ServerItem> = ArrayList()
-    // сюда складываем id серверов у которых раскрыт пароль
-    private val shownPasswords = ArrayList<String>()
-    private var usdRate: Double = 0.0
-    private var eurRate: Double = 0.0
-    private val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+    private val dateFmt = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+    private val revealedPasswords = mutableSetOf<String>()
 
-    class ServerViewHolder(val binding: ItemServerBinding) :
-        RecyclerView.ViewHolder(binding.root)
-
-    fun updateServers(newServers: List<ServerItem>) {
-        servers = newServers
-        notifyDataSetChanged()
-    }
-
-    fun updateRates(usd: Double, eur: Double) {
-        usdRate = usd
-        eurRate = eur
-        notifyDataSetChanged()
-    }
+    inner class ServerViewHolder(val b: ItemServerBinding) : RecyclerView.ViewHolder(b.root)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ServerViewHolder {
-        val inflater = LayoutInflater.from(parent.context)
-        val binding = ItemServerBinding.inflate(inflater, parent, false)
+        val binding = ItemServerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return ServerViewHolder(binding)
     }
 
+    override fun getItemCount(): Int = items.size
+
     override fun onBindViewHolder(holder: ServerViewHolder, position: Int) {
-        val s = servers[position]
-        val b = holder.binding
-        val ctx = holder.itemView.context
+        val item = items[position]
+        val b = holder.b
+        val ctx = b.root.context
+        val d = ctx.resources.displayMetrics.density
 
-        b.tvLocation.text = s.location
-        b.tvFolderBadge.text = s.folder
-        b.tvIp.text = "IP: " + s.ipAddress
+        b.tvFolder.text = item.folder
+        b.tvLocation.text = item.location.ifBlank { "Без локации" }
+        b.tvIp.text = item.ipAddress.ifBlank { "IP не указан" }
 
-        b.tvCopyIp.setOnClickListener {
-            copyText(ctx, "IP-адрес", s.ipAddress)
+        b.tvIp.setOnClickListener {
+            if (item.ipAddress.isNotBlank()) copyText(ctx, "IP", item.ipAddress, "IP скопирован")
         }
 
-        if (s.password.isEmpty()) {
+        val currCode = item.currency.uppercase(Locale.getDefault())
+        val sym = when (currCode) {
+            "USD" -> "$"
+            "EUR" -> "€"
+            else -> "₽"
+        }
+        b.tvPrice.text = "${CurrencyHelper.formatNumber(item.price)} $sym"
+
+        when {
+            currCode == "RUB" && usdRate > 0 -> {
+                val usd = item.price / usdRate
+                b.tvPriceRub.text = "≈ ${CurrencyHelper.formatNumber(usd)} $"
+                b.tvPriceRub.visibility = View.VISIBLE
+            }
+            currCode != "RUB" && (usdRate > 0 || eurRate > 0) -> {
+                val rub = CurrencyHelper.toRub(item.price, currCode, usdRate, eurRate)
+                b.tvPriceRub.text = "≈ ${CurrencyHelper.formatNumber(rub)} ₽"
+                b.tvPriceRub.visibility = View.VISIBLE
+            }
+            else -> {
+                b.tvPriceRub.visibility = View.GONE
+            }
+        }
+
+        b.tvNextDate.text = "Оплата до ${dateFmt.format(Date(item.nextPaymentDate))}"
+
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val payDay = Calendar.getInstance().apply {
+            timeInMillis = item.nextPaymentDate
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val daysLeft = ((payDay.timeInMillis - today.timeInMillis) / 86_400_000.0).roundToInt()
+
+        val badgeBg = GradientDrawable().apply { cornerRadius = 10f * d }
+        when {
+            daysLeft < 0 -> {
+                b.tvDaysLeft.text = "Просрочен ${-daysLeft} дн."
+                badgeBg.setColor(Color.parseColor("#09090B"))
+                b.tvDaysLeft.setTextColor(Color.WHITE)
+            }
+            daysLeft == 0 -> {
+                b.tvDaysLeft.text = "Сегодня"
+                badgeBg.setColor(Color.parseColor("#09090B"))
+                b.tvDaysLeft.setTextColor(Color.WHITE)
+            }
+            daysLeft <= 5 -> {
+                b.tvDaysLeft.text = "Через $daysLeft дн."
+                badgeBg.setColor(Color.parseColor("#27272A"))
+                b.tvDaysLeft.setTextColor(Color.WHITE)
+            }
+            else -> {
+                b.tvDaysLeft.text = "Через $daysLeft дн."
+                badgeBg.setColor(Color.parseColor("#F4F4F5"))
+                badgeBg.setStroke((1f * d).toInt(), Color.parseColor("#E4E4E7"))
+                b.tvDaysLeft.setTextColor(Color.parseColor("#27272A"))
+            }
+        }
+        b.tvDaysLeft.background = badgeBg
+
+        if (item.password.isBlank()) {
             b.llPasswordRow.visibility = View.GONE
         } else {
             b.llPasswordRow.visibility = View.VISIBLE
-            val opened = shownPasswords.contains(s.id)
-            if (opened) {
-                b.tvPassword.text = "Пароль: " + s.password
-                b.tvTogglePassword.text = "Скрыть"
-            } else {
-                b.tvPassword.text = "Пароль: ••••••••"
-                b.tvTogglePassword.text = "Показать"
-            }
+            val isShown = item.id in revealedPasswords
+            b.tvPassword.text = if (isShown) item.password else "••••••••"
+            b.btnTogglePassword.text = if (isShown) "Скрыть" else "Показать"
 
-            b.tvTogglePassword.setOnClickListener {
-                if (shownPasswords.contains(s.id)) {
-                    shownPasswords.remove(s.id)
+            b.btnTogglePassword.setOnClickListener {
+                if (item.id in revealedPasswords) {
+                    revealedPasswords.remove(item.id)
                 } else {
-                    shownPasswords.add(s.id)
+                    revealedPasswords.add(item.id)
                 }
-                notifyDataSetChanged()
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) notifyItemChanged(pos)
             }
-
-            b.tvCopyPassword.setOnClickListener {
-                copyText(ctx, "Пароль", s.password)
-            }
-        }
-
-        var symbol = "₽"
-        if (s.currency == "USD") {
-            symbol = "$"
-        } else if (s.currency == "EUR") {
-            symbol = "€"
-        }
-
-        b.tvPrice.text = formatPrice(s.price) + " " + symbol
-
-        if (s.currency == "RUB") {
-            b.tvPriceRubHint.visibility = View.GONE
-        } else {
-            b.tvPriceRubHint.visibility = View.VISIBLE
-            var rubValue = 0.0
-            if (s.currency == "USD" && usdRate > 0) {
-                rubValue = s.price * usdRate
-            } else if (s.currency == "EUR" && eurRate > 0) {
-                rubValue = s.price * eurRate
-            }
-
-            if (rubValue > 0) {
-                b.tvPriceRubHint.text = "≈ " + formatPrice(rubValue) + " ₽ по курсу ЦБ"
-            } else {
-                b.tvPriceRubHint.text = "Нет курса ЦБ для пересчета"
+            b.btnCopyPassword.setOnClickListener {
+                copyText(ctx, "Password", item.password, "Пароль скопирован")
             }
         }
 
-        b.tvNextDate.text = "Оплата: " + dateFormat.format(Date(s.nextPaymentDate))
+        b.btnPayMonth.cornerRadius = (22f * d).toInt()
 
-        // если стоит 0 значит включено авто-напоминание (за 5, 3 и 1 день)
-        var warnDays = s.remindDaysBefore
-        if (warnDays == 0) {
-            warnDays = 5
-        }
-
-        val daysLeft = getDaysLeft(s.nextPaymentDate)
-        if (daysLeft < 0) {
-            b.tvDaysLeft.text = "Просрочено на " + (-daysLeft) + " дн."
-            b.tvDaysLeft.setTextColor(Color.parseColor("#C62828"))
-        } else if (daysLeft == 0) {
-            b.tvDaysLeft.text = "Оплата сегодня!"
-            b.tvDaysLeft.setTextColor(Color.parseColor("#C62828"))
-        } else if (daysLeft <= warnDays) {
-            b.tvDaysLeft.text = "Осталось " + daysLeft + " дн. (скоро)"
-            b.tvDaysLeft.setTextColor(Color.parseColor("#E65100"))
-        } else {
-            b.tvDaysLeft.text = "Осталось " + daysLeft + " дн."
-            b.tvDaysLeft.setTextColor(Color.parseColor("#2E7D32"))
-        }
-
-        b.tvEditServer.setOnClickListener {
-            onEditClick(s)
-        }
-
-        b.tvDeleteServer.setOnClickListener {
-            onDeleteClick(s)
-        }
+        b.btnPayMonth.setOnClickListener { onPayMonth(item) }
+        b.btnEdit.setOnClickListener { onEdit(item) }
+        b.btnDelete.setOnClickListener { onDelete(item) }
     }
 
-    override fun getItemCount(): Int {
-        return servers.size
+    fun updateData(newItems: List<ServerItem>, newUsd: Double, newEur: Double) {
+        items = newItems
+        usdRate = newUsd
+        eurRate = newEur
+        notifyDataSetChanged()
     }
 
-    private fun getDaysLeft(targetMillis: Long): Int {
-        val today = Calendar.getInstance()
-        today.set(Calendar.HOUR_OF_DAY, 0)
-        today.set(Calendar.MINUTE, 0)
-        today.set(Calendar.SECOND, 0)
-        today.set(Calendar.MILLISECOND, 0)
-
-        val target = Calendar.getInstance()
-        target.timeInMillis = targetMillis
-        target.set(Calendar.HOUR_OF_DAY, 0)
-        target.set(Calendar.MINUTE, 0)
-        target.set(Calendar.SECOND, 0)
-        target.set(Calendar.MILLISECOND, 0)
-
-        val diff = target.timeInMillis - today.timeInMillis
-        return Math.round(diff / 86400000.0).toInt()
-    }
-
-    private fun formatPrice(value: Double): String {
-        val rounded = Math.round(value * 100.0) / 100.0
-        if (rounded % 1.0 == 0.0) {
-            return rounded.toInt().toString()
-        }
-        return rounded.toString()
-    }
-
-    private fun copyText(ctx: Context, label: String, text: String) {
-        val cb = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(ctx, "$label скопирован", Toast.LENGTH_SHORT).show()
+    private fun copyText(ctx: Context, label: String, text: String, toastMsg: String) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(ctx, toastMsg, Toast.LENGTH_SHORT).show()
     }
 }

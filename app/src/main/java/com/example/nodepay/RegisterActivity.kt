@@ -1,9 +1,13 @@
 package com.example.nodepay
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Patterns
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.nodepay.databinding.ActivityRegisterBinding
 
 class RegisterActivity : AppCompatActivity() {
@@ -16,46 +20,64 @@ class RegisterActivity : AppCompatActivity() {
         binding = ActivityRegisterBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
+
+        val basePad = (24 * resources.displayMetrics.density).toInt()
+        ViewCompat.setOnApplyWindowInsetsListener(binding.registerRoot) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                basePad + bars.left,
+                basePad + bars.top,
+                basePad + bars.right,
+                basePad + bars.bottom
+            )
+            insets
+        }
+
         prefsHelper = PrefsHelper(this)
 
         binding.btnRegister.setOnClickListener {
             val name = binding.etName.text.toString().trim()
             val email = binding.etEmail.text.toString().trim()
-            val pass = binding.etPassword.text.toString().trim()
-            val confirm = binding.etConfirmPassword.text.toString().trim()
+            val password = binding.etPassword.text.toString().trim()
+            val confirmPassword = binding.etConfirmPassword.text.toString().trim()
             val secret = binding.etSecret.text.toString().trim()
 
-            if (name.length < 2) {
+            if (name.isEmpty()) {
                 binding.etName.error = "Введите имя"
                 return@setOnClickListener
             }
             if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                binding.etEmail.error = "Некорректный формат Email"
+                binding.etEmail.error = "Введите корректный Email"
                 return@setOnClickListener
             }
-            if (pass.length < 6) {
+            if (password.length < 6) {
                 binding.etPassword.error = "Минимум 6 символов"
                 return@setOnClickListener
             }
-            if (pass != confirm) {
+            if (password != confirmPassword) {
                 binding.etConfirmPassword.error = "Пароли не совпадают"
                 return@setOnClickListener
             }
             if (secret.isEmpty()) {
-                binding.etSecret.error = "Укажите секретное слово"
+                binding.etSecret.error = "Введите секретное слово"
                 return@setOnClickListener
             }
 
-            val created = prefsHelper.registerUser(name, email, pass, secret)
-            if (created) {
-                Toast.makeText(this, "Аккаунт успешно создан!", Toast.LENGTH_SHORT).show()
+            if (prefsHelper.registerUser(name, email, password, secret)) {
+                prefsHelper.saveSession(email, name, true)
+                Toast.makeText(this, "Аккаунт создан!", Toast.LENGTH_SHORT).show()
+                val intent = Intent(this, MainActivity::class.java)
+                intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                startActivity(intent)
                 finish()
             } else {
-                binding.etEmail.error = "Этот Email уже зарегистрирован"
+                Toast.makeText(this, "Такой Email уже зарегистрирован", Toast.LENGTH_SHORT).show()
             }
         }
 
-        binding.tvBackToLogin.setOnClickListener {
+        binding.btnGoLogin.setOnClickListener {
             finish()
         }
     }
