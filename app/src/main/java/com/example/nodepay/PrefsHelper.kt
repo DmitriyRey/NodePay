@@ -69,6 +69,10 @@ class PrefsHelper(context: Context) {
         return prefs.getBoolean("remember_me", false)
     }
 
+    fun isLoggedIn(): Boolean {
+        return getCurrentUserEmail().isNotEmpty()
+    }
+
     fun getCurrentUserName(): String {
         return prefs.getString("current_name", "Пользователь") ?: "Пользователь"
     }
@@ -99,10 +103,17 @@ class PrefsHelper(context: Context) {
             return defaults
         }
 
-        val arr = JSONArray(saved)
         val result = ArrayList<String>()
-        for (i in 0 until arr.length()) {
-            result.add(arr.getString(i))
+        try {
+            val arr = JSONArray(saved)
+            for (i in 0 until arr.length()) {
+                result.add(arr.getString(i))
+            }
+        } catch (_: Exception) {
+            // если json повредился, вернем базовые папки
+        }
+        if (result.isEmpty()) {
+            result.add("HipHosting")
         }
         return result
     }
@@ -126,15 +137,53 @@ class PrefsHelper(context: Context) {
         return true
     }
 
+    fun deleteFolder(folderName: String, moveToFolder: String) {
+        val list = getServers()
+        for (i in 0 until list.size) {
+            val s = list[i]
+            if (s.folder.equals(folderName, ignoreCase = true)) {
+                list[i] = ServerItem(
+                    id = s.id,
+                    folder = moveToFolder,
+                    location = s.location,
+                    ipAddress = s.ipAddress,
+                    password = s.password,
+                    price = s.price,
+                    currency = s.currency,
+                    nextPaymentDate = s.nextPaymentDate,
+                    remindDaysBefore = s.remindDaysBefore
+                )
+            }
+        }
+        saveServersList(list)
+
+        val oldFolders = getFolders()
+        val newFolders = ArrayList<String>()
+        for (f in oldFolders) {
+            if (!f.equals(folderName, ignoreCase = true)) {
+                newFolders.add(f)
+            }
+        }
+        if (newFolders.isEmpty()) {
+            newFolders.add(moveToFolder)
+        }
+        val key = "folders_" + getCurrentUserEmail()
+        prefs.edit().putString(key, JSONArray(newFolders).toString()).apply()
+    }
+
     fun getServers(): MutableList<ServerItem> {
         val key = "servers_" + getCurrentUserEmail()
         val saved = prefs.getString(key, "[]") ?: "[]"
-        val arr = JSONArray(saved)
         val list = ArrayList<ServerItem>()
 
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            list.add(ServerItem.fromJson(obj))
+        try {
+            val arr = JSONArray(saved)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(ServerItem.fromJson(obj))
+            }
+        } catch (_: Exception) {
+            return ArrayList()
         }
 
         // сортируем чтобы ближайшие по оплате были сверху
@@ -213,7 +262,11 @@ class PrefsHelper(context: Context) {
     }
 
     private fun getUsersArray(): JSONArray {
-        val json = prefs.getString("users_list", "[]")
-        return JSONArray(json)
+        val json = prefs.getString("users_list", "[]") ?: "[]"
+        return try {
+            JSONArray(json)
+        } catch (_: Exception) {
+            JSONArray()
+        }
     }
 }

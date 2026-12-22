@@ -1,18 +1,19 @@
 package com.example.nodepay
 
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
 
-// данные одного сервера
 data class ServerItem(
     val id: String,
     val folder: String,
     val location: String,
     val ipAddress: String,
-    val password: String = "",
+    val password: String,
     val price: Double,
     val currency: String,
     val nextPaymentDate: Long,
-    val remindDaysBefore: Int = 3
+    val remindDaysBefore: Int
 ) {
     fun toJson(): JSONObject {
         val obj = JSONObject()
@@ -29,18 +30,34 @@ data class ServerItem(
     }
 
     companion object {
-        fun fromJson(json: JSONObject): ServerItem {
+        fun fromJson(obj: JSONObject): ServerItem {
+            val dateLong = parseDate(obj.opt("nextPaymentDate"))
             return ServerItem(
-                id = json.getString("id"),
-                folder = json.getString("folder"),
-                location = json.getString("location"),
-                ipAddress = json.getString("ipAddress"),
-                password = json.optString("password", ""),
-                price = json.getDouble("price"),
-                currency = json.getString("currency"),
-                nextPaymentDate = json.getLong("nextPaymentDate"),
-                remindDaysBefore = json.optInt("remindDaysBefore", 3)
+                id = obj.optString("id", System.currentTimeMillis().toString()),
+                folder = obj.optString("folder", "HipHosting"),
+                location = obj.optString("location", ""),
+                ipAddress = obj.optString("ipAddress", ""),
+                password = obj.optString("password", ""),
+                price = obj.optDouble("price", 0.0),
+                currency = obj.optString("currency", "RUB").uppercase(Locale.getDefault()),
+                nextPaymentDate = dateLong,
+                remindDaysBefore = obj.optInt("remindDaysBefore", 5)
             )
+        }
+
+        private fun parseDate(raw: Any?): Long {
+            if (raw is Number) return raw.toLong()
+            if (raw is String) {
+                raw.toLongOrNull()?.let { return it }
+                for (pattern in listOf("yyyy-MM-dd", "dd.MM.yyyy")) {
+                    try {
+                        val sdf = SimpleDateFormat(pattern, Locale.getDefault())
+                        sdf.parse(raw)?.time?.let { return it }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            return System.currentTimeMillis()
         }
     }
 }
