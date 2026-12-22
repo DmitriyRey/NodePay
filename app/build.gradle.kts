@@ -30,6 +30,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 }
+base {
+    archivesName.set("NodePay")
+}
 
 dependencies {
     implementation(libs.androidx.core.ktx)
