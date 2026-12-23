@@ -10,14 +10,10 @@ import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.nodepay.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
@@ -28,23 +24,22 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var prefsHelper: PrefsHelper
-    private lateinit var licenseHelper: LicenseHelper
+    private lateinit var prefs: PrefsHelper
+    private lateinit var license: LicenseHelper
     private lateinit var adapter: ServerAdapter
     private lateinit var dialogs: MainDialogs
 
-    private var selectedFolder = "Все серверы"
-    private val dateFmt = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+    var selectedFolder = "Все серверы"
 
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri == null) return@registerForActivityResult
             try {
-                val json = BackupHelper.exportJson(prefsHelper)
+                val json = BackupHelper.exportJson(prefs)
                 contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                Toast.makeText(this, "Резервная копия сохранена", Toast.LENGTH_SHORT).show()
+                UiHelper.toast(this, "Резервная копия сохранена")
             } catch (_: Exception) {
-                Toast.makeText(this, "Ошибка сохранения файла", Toast.LENGTH_SHORT).show()
+                UiHelper.toast(this, "Ошибка сохранения файла")
             }
         }
 
@@ -53,11 +48,14 @@ class MainActivity : AppCompatActivity() {
             if (uri == null) return@registerForActivityResult
             try {
                 val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                val (ok, msg) = BackupHelper.importJson(prefsHelper, raw)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                if (ok) { NotificationHelper.rescheduleAll(this); refreshAll() }
+                val (ok, msg) = BackupHelper.importJson(prefs, raw)
+                UiHelper.toast(this, msg, long = true)
+                if (ok) {
+                    NotificationHelper.rescheduleAll(this)
+                    refreshAll()
+                }
             } catch (_: Exception) {
-                Toast.makeText(this, "Ошибка чтения файла", Toast.LENGTH_SHORT).show()
+                UiHelper.toast(this, "Ошибка чтения файла")
             }
         }
 
@@ -66,36 +64,19 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(binding.mainRoot) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
-
-        prefsHelper = PrefsHelper(this)
-        licenseHelper = LicenseHelper(this)
+        UiHelper.setupScreen(this, binding.mainRoot)
+        prefs = PrefsHelper(this)
+        license = LicenseHelper(this)
+        dialogs = MainDialogs(this, prefs, license)
         NotificationHelper.createChannel(this)
 
-        dialogs = MainDialogs(
-            activity = this, prefs = prefsHelper, license = licenseHelper, dateFmt = dateFmt,
-            getSelectedFolder = { selectedFolder }, setSelectedFolder = { selectedFolder = it },
-            onChanged = ::refreshAll,
-            onExport = { exportLauncher.launch("nodepay_backup_${SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())}.json") },
-            onImport = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-            onNeedNotifPermission = ::ensureNotificationPermission
-        )
-
         adapter = ServerAdapter(
-            emptyList(), prefsHelper.getUsdRate(), prefsHelper.getEurRate(),
+            emptyList(), prefs.getUsdRate(), prefs.getEurRate(),
             onPayMonth = { server -> dialogs.confirmRenew(server) { renewOneMonth(server) } },
-            onEdit = { dialogs.server(it) },
-            onDelete = { dialogs.deleteServer(it) }
+            onEdit = { server -> dialogs.server(server) },
+            onDelete = { server -> dialogs.deleteServer(server) }
         )
-        binding.tvUserName.text = prefsHelper.getCurrentUserName()
+        binding.tvUserName.text = prefs.getCurrentUserName()
         binding.rvServers.layoutManager = LinearLayoutManager(this)
         binding.rvServers.adapter = adapter
 
@@ -104,11 +85,14 @@ class MainActivity : AppCompatActivity() {
         binding.btnActivateLicense.setOnClickListener { dialogs.license() }
         binding.btnBackup.setOnClickListener { dialogs.backup() }
         binding.btnLogout.setOnClickListener {
-            prefsHelper.logout(); startActivity(Intent(this, LoginActivity::class.java)); finish()
+            prefs.logout()
+            startActivity(Intent(this, LoginActivity::class.java))
+            finish()
         }
+
         val addClick = View.OnClickListener {
-            if (licenseHelper.canAddServer(prefsHelper.getServers().size)) dialogs.server(null)
-            else dialogs.license(true)
+            if (license.canAddServer(prefs.getServers().size)) dialogs.server(null)
+            else dialogs.license(limitHit = true)
         }
         binding.fabAddServer.setOnClickListener(addClick)
         binding.btnEmptyAdd.setOnClickListener(addClick)
@@ -117,33 +101,59 @@ class MainActivity : AppCompatActivity() {
         loadRates(false)
     }
 
-    override fun onResume() { super.onResume(); refreshAll() }
+    override fun onResume() {
+        super.onResume()
+        refreshAll()
+        // если пришли по ссылке с сайта — сразу открываем окно активации с подставленным ключом
+        val pendingKey = prefs.takePendingKey()
+        if (pendingKey.isNotEmpty()) {
+            dialogs.license(prefillKey = pendingKey)
+        }
+    }
+
+    fun openExport() {
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        exportLauncher.launch("nodepay_backup_$date.json")
+    }
+
+    fun openImport() {
+        importLauncher.launch(arrayOf("application/json", "*/*"))
+    }
+
+    fun askNotifPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1002)
+        }
+    }
 
     private fun loadRates(showToast: Boolean) {
         CurrencyHelper.fetchRates { usd, eur, ok ->
             if (ok) {
-                prefsHelper.saveRates(usd, eur)
-                if (showToast) Toast.makeText(this, "Курсы ЦБ обновлены", Toast.LENGTH_SHORT).show()
-            } else if (showToast) Toast.makeText(this, "Нет связи с ЦБ РФ", Toast.LENGTH_SHORT).show()
+                prefs.saveRates(usd, eur)
+                if (showToast) UiHelper.toast(this, "Курсы ЦБ обновлены")
+            } else if (showToast) {
+                UiHelper.toast(this, "Нет связи с ЦБ РФ")
+            }
             refreshAll()
         }
     }
 
-    private fun refreshAll() {
+    fun refreshAll() {
         val d = resources.displayMetrics.density
-        val usd = prefsHelper.getUsdRate()
-        val eur = prefsHelper.getEurRate()
-        val all = prefsHelper.getServers()
-        val folders = prefsHelper.getFolders()
+        val usd = prefs.getUsdRate()
+        val eur = prefs.getEurRate()
+        val all = prefs.getServers()
+        val folders = prefs.getFolders()
         if (selectedFolder != "Все серверы" && folders.none { it.equals(selectedFolder, true) }) {
             selectedFolder = "Все серверы"
         }
 
-        val shown = prefsHelper.getServersByFolder(selectedFolder)
+        val shown = prefs.getServersByFolder(selectedFolder)
         adapter.updateData(shown, usd, eur)
         binding.llEmptyState.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         binding.rvServers.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
-
         binding.tvServerCount.text = "${shown.size} серв."
 
         val totalRub = shown.sumOf { CurrencyHelper.toRub(it.price, it.currency, usd, eur) }
@@ -158,17 +168,16 @@ class MainActivity : AppCompatActivity() {
             binding.tvTotalAlt.text = "Нажмите «Обновить курс» для пересчёта"
         }
 
-        if (licenseHelper.isPro()) {
+        binding.btnLicenseBadge.backgroundTintList = null
+        if (license.isPro()) {
             binding.btnLicenseBadge.text = "★ PRO"
-            binding.btnLicenseBadge.setGoldPill(999f, d)
+            binding.btnLicenseBadge.background = UiHelper.makeGoldBg(999f, d)
             binding.btnLicenseBadge.setTextColor(Color.parseColor("#18181B"))
-            binding.btnLicenseBadge.backgroundTintList = null
             binding.cardLicenseBanner.visibility = View.GONE
         } else {
             binding.btnLicenseBadge.text = "FREE ${all.size}/${LicenseHelper.FREE_SERVER_LIMIT}"
-            binding.btnLicenseBadge.setPill("#FFFFFF", 999f, d, "#09090B")
+            binding.btnLicenseBadge.background = UiHelper.makeBg("#FFFFFF", 999f, d, "#09090B")
             binding.btnLicenseBadge.setTextColor(Color.parseColor("#09090B"))
-            binding.btnLicenseBadge.backgroundTintList = null
             binding.cardLicenseBanner.visibility = View.VISIBLE
             binding.tvLicenseBannerText.text = "Тариф Free · ${all.size} из ${LicenseHelper.FREE_SERVER_LIMIT} серверов"
         }
@@ -178,39 +187,50 @@ class MainActivity : AppCompatActivity() {
     private fun renderFolderChips(folders: List<String>) {
         binding.llFolders.removeAllViews()
         val d = resources.displayMetrics.density
-        fun makeChip(label: String, bg: String, fg: String, stroke: String? = null, marginEnd: Int = 8): TextView =
-            TextView(this).apply {
-                text = label; textSize = 12f; setTypeface(null, Typeface.BOLD)
-                setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
-                setPill(bg, 10f, d, stroke); setTextColor(Color.parseColor(fg))
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = (marginEnd * d).toInt() }
-            }
 
-        (listOf("Все серверы") + folders).forEach { name ->
-            val sel = name.equals(selectedFolder, true)
-            binding.llFolders.addView(makeChip(name, if (sel) "#09090B" else "#FFFFFF", if (sel) "#FFFFFF" else "#27272A", if (sel) null else "#E4E4E7").apply {
-                setOnClickListener { selectedFolder = name; refreshAll() }
-                if (name != "Все серверы") setOnLongClickListener { dialogs.deleteFolder(name); true }
-            })
+        for (name in listOf("Все серверы") + folders) {
+            val active = name.equals(selectedFolder, true)
+            val chip = makeChip(name, if (active) "#09090B" else "#FFFFFF", if (active) "#FFFFFF" else "#27272A", if (active) null else "#E4E4E7", 8, d)
+            chip.setOnClickListener {
+                selectedFolder = name
+                refreshAll()
+            }
+            if (name != "Все серверы") {
+                chip.setOnLongClickListener {
+                    dialogs.deleteFolder(name)
+                    true
+                }
+            }
+            binding.llFolders.addView(chip)
         }
-        binding.llFolders.addView(makeChip("+ Папка", "#F4F4F5", "#09090B", "#D4D4D8", 0).apply {
-            setOnClickListener { dialogs.addFolder() }
-        })
+
+        val addChip = makeChip("+ Папка", "#F4F4F5", "#09090B", "#D4D4D8", 0, d)
+        addChip.setOnClickListener { dialogs.addFolder() }
+        binding.llFolders.addView(addChip)
+    }
+
+    private fun makeChip(label: String, bg: String, fg: String, stroke: String?, marginEnd: Int, d: Float): TextView {
+        val tv = TextView(this)
+        tv.text = label
+        tv.textSize = 12f
+        tv.setTypeface(null, Typeface.BOLD)
+        tv.setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+        tv.background = UiHelper.makeBg(bg, 10f, d, stroke)
+        tv.setTextColor(Color.parseColor(fg))
+        tv.layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+            rightMargin = (marginEnd * d).toInt()
+        }
+        return tv
     }
 
     private fun renewOneMonth(server: ServerItem) {
-        val updated = server.copy(nextPaymentDate = Calendar.getInstance().apply {
-            timeInMillis = server.nextPaymentDate; add(Calendar.MONTH, 1)
-        }.timeInMillis)
-        prefsHelper.updateServer(updated)
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = server.nextPaymentDate
+        cal.add(Calendar.MONTH, 1)
+        val updated = server.copy(nextPaymentDate = cal.timeInMillis)
+        prefs.updateServer(updated)
         NotificationHelper.scheduleServerReminders(this, updated)
-        Toast.makeText(this, "Продлено до ${dateFmt.format(Date(updated.nextPaymentDate))}", Toast.LENGTH_SHORT).show()
+        UiHelper.toast(this, "Продлено до ${UiHelper.formatDate(updated.nextPaymentDate)}")
         refreshAll()
-    }
-
-    private fun ensureNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1002)
     }
 }

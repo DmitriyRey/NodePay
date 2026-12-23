@@ -10,19 +10,11 @@ object BackupHelper {
         root.put("app", "NodePay")
         root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
-
-        val foldersArr = JSONArray()
-        for (f in prefs.getFolders()) {
-            foldersArr.put(f)
-        }
-        root.put("folders", foldersArr)
+        root.put("folders", JSONArray(prefs.getFolders()))
 
         val serversArr = JSONArray()
-        for (s in prefs.getServers()) {
-            serversArr.put(s.toJson())
-        }
+        for (s in prefs.getServers()) serversArr.put(s.toJson())
         root.put("servers", serversArr)
-
         return root.toString(2)
     }
 
@@ -34,32 +26,27 @@ object BackupHelper {
             if (foldersArr != null) {
                 for (i in 0 until foldersArr.length()) {
                     val name = foldersArr.optString(i).trim()
-                    if (name.isNotEmpty() && prefs.addFolder(name)) {
-                        addedFolders++
-                    }
+                    if (name.isNotEmpty() && prefs.addFolder(name)) addedFolders++
                 }
             }
 
             val existingIds = prefs.getServers().map { it.id }.toMutableSet()
-            var addedServers = 0
-            var updatedServers = 0
-
+            var added = 0
+            var updated = 0
             val serversArr = root.optJSONArray("servers") ?: JSONArray()
             for (i in 0 until serversArr.length()) {
                 val item = ServerItem.fromJson(serversArr.getJSONObject(i))
-                if (item.folder.isNotEmpty()) {
-                    prefs.addFolder(item.folder)
-                }
+                if (item.folder.isNotEmpty()) prefs.addFolder(item.folder)
                 if (item.id in existingIds) {
                     prefs.updateServer(item)
-                    updatedServers++
+                    updated++
                 } else {
                     prefs.addServer(item)
                     existingIds.add(item.id)
-                    addedServers++
+                    added++
                 }
             }
-            true to "Импорт готов: +$addedServers серв., обновлено $updatedServers, папок +$addedFolders"
+            true to "Импорт готов: +$added серв., обновлено $updated, папок +$addedFolders"
         } catch (_: Exception) {
             false to "Не удалось прочитать JSON-файл"
         }
